@@ -1,181 +1,169 @@
-"""
-spectral_variant1_commented_ru.py
-
-Программа для выполнения спектрального разложения (вариант 1) с русскими комментариями
-и простым консольным интерфейсом для взаимодействия.
-
-Запуск:
-    python spectral_variant1_commented_ru.py
-
-Функции:
-- Просмотр исходной матрицы
-- Ввод собственной матрицы вручную
-- Выполнение спектрального разложения (собственные значения/векторы)
-- Сохранение результатов в файл (JSON)
-"""
-
 import numpy as np
-import json
-from pathlib import Path
+from typing import Tuple
 
-# --- Вспомогательная функция: убирает малые мнимые части, возникающие из-за численных ошибок ---
-def make_real_if_close(x, tol=1e-10):
+def compute_svd(A: np.ndarray) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     """
-    Если у элементов массива мнимая часть меньше tol, приводим массив к вещественному.
-    Это нужно, потому что np.linalg.eig иногда возвращает комплексные числа с нулевой
-    мнимой частью в результате погрешностей вычислений.
+    Вычисляет сингулярное разложение матрицы A без использования встроенной функции SVD.
     """
-    x = np.array(x)
-    if np.all(np.abs(np.imag(x)) < tol):
-        return np.real(x)
-    return x
+    m, n = A.shape
+    
+    # Шаг 1: Вычисляем A^T * A
+    ATA = np.dot(A.T, A)
+    
+    # Шаг 2: Находим собственные значения и векторы A^T * A
+    eig_result = np.linalg.eig(ATA)
+    eigenvalues_ATA = np.real(eig_result[0])
+    eigenvectors_ATA = np.real(eig_result[1])
+    
+    # Сортируем собственные значения и векторы по убыванию
+    idx = np.argsort(eigenvalues_ATA)[::-1]
+    eigenvalues_ATA = eigenvalues_ATA[idx]
+    eigenvectors_ATA = eigenvectors_ATA[:, idx]
+    
+    # Шаг 3: Вычисляем сингулярные числа
+    singular_values = np.sqrt(np.maximum(eigenvalues_ATA, 0))
+    
+    # Шаг 4: Строим матрицу Sigma
+    Sigma = np.zeros((m, n))
+    min_dim = min(m, n)
+    for i in range(min_dim):
+        Sigma[i, i] = singular_values[i]
+    
+    # Шаг 5: Правые сингулярные векторы (V)
+    V = eigenvectors_ATA
+    
+    # Шаг 6: Вычисляем левые сингулярные векторы (U)
+    U = np.zeros((m, m))
+    
+    # Вычисляем ранг
+    rank = np.sum(singular_values > 1e-10)
+    r_int = int(rank)
+    
+    # Вычисляем U через формулу U_i = (A * V_i) / sigma_i
+    for i in range(r_int):
+        U[:, i] = np.dot(A, V[:, i]) / singular_values[i]
+    
+    # Ортонормируем U с помощью QR-разложения
+    if m > 0:
+        Q, R = np.linalg.qr(U)
+        U = Q
+    
+    # Шаг 7: Вычисляем A * A^T для альтернативного способа
+    AAT = np.dot(A, A.T)
+    eig_result_AAT = np.linalg.eig(AAT)
+    eigenvalues_AAT = np.real(eig_result_AAT[0])
+    eigenvectors_AAT = np.real(eig_result_AAT[1])
+    
+    # Сортируем
+    idx_AAT = np.argsort(eigenvalues_AAT)[::-1]
+    eigenvalues_AAT = eigenvalues_AAT[idx_AAT]
+    U_alt = eigenvectors_AAT[:, idx_AAT]
+    
+    # Сравниваем два способа и выбираем лучший
+    error1 = np.linalg.norm(A - np.dot(U, np.dot(Sigma, V.T)))
+    error2 = np.linalg.norm(A - np.dot(U_alt, np.dot(Sigma, V.T)))
+    
+    if error2 < error1:
+        U = U_alt
+    
+    # Корректировка знаков
+    for i in range(min(m, n)):
+        if singular_values[i] > 1e-10:
+            projection = np.dot(A, V[:, i])
+            expected = U[:, i] * singular_values[i]
+            
+            if np.dot(projection, expected) < 0:
+                U[:, i] = -U[:, i]
+    
+    return U, Sigma, V.T
 
-# --- Стандартная матрица (Вариант 1) ---
-DEFAULT_A = np.array([
-    [1, 2, 2],
-    [4, 4, 2],
-    [2, 1, 3]
-], dtype=float)
-
-# --- Функция выполнения спектрального разложения ---
-def spectral_decomposition(A):
+def verify_svd(A: np.ndarray, U: np.ndarray, Sigma: np.ndarray, Vt: np.ndarray) -> bool:
     """
-    Возвращает: eigenvalues, eigenvectors (столбцы матрицы Q),
-    обратную Q^{-1} и восстановленную матрицу A_rec = Q Λ Q^{-1}.
-    Все результирующие матрицы приводятся к вещественному виду при необходимости.
+    Проверяет корректность сингулярного разложения.
     """
-    eigvals, eigvecs = np.linalg.eig(A)
-    Q = eigvecs
-    Lambda = np.diag(eigvals)
-    Qinv = np.linalg.inv(Q)
-    A_reconstructed = Q @ Lambda @ Qinv
+    reconstruction = np.dot(U, np.dot(Sigma, Vt))
+    error = np.linalg.norm(A - reconstruction)
+    print(f"Ошибка восстановления: {error:.10f}")
+    print(f"Исходная матрица:\n{A}")
+    print(f"Восстановленная матрица:\n{np.round(reconstruction, 10)}")
+    # Явно преобразуем numpy.bool_ в Python bool
+    return bool(error < 1e-10)
 
-    eigvals_clean = make_real_if_close(eigvals)
-    Q_clean = make_real_if_close(Q)
-    Lambda_clean = np.diag(eigvals_clean)
-    Qinv_clean = make_real_if_close(Qinv)
-    A_rec_clean = make_real_if_close(A_reconstructed)
+def manual_matrix_multiply(U: np.ndarray, Sigma: np.ndarray, Vt: np.ndarray) -> np.ndarray:
+    """
+    Ручное умножение матриц для избежания проблем с оператором @
+    """
+    temp = np.dot(U, Sigma)
+    return np.dot(temp, Vt)
 
-    return eigvals_clean, Q_clean, Lambda_clean, Qinv_clean, A_rec_clean
-
-# --- Функция аккуратного вывода матрицы ---
-def pretty_print_matrix(name, M):
-    print(f"\n{name}:")
-    # Используем округление для читабельности
-    try:
-        arr = np.array(M, dtype=float)
-        with np.printoptions(precision=8, suppress=True):
-            print(arr)
-    except Exception:
-        # Если матрица комплексная или иного типа
-        print(M)
-
-# --- Функция для чтения матрицы от пользователя ---
-def input_matrix():
-    print("\nВвод матрицы вручную.")
-    while True:
-        try:
-            n = int(input("Введите размер матрицы n (например, 3): ").strip())
-            if n <= 0:
-                print("Размер должен быть положительным целым числом.")
-                continue
-            break
-        except ValueError:
-            print("Неверный ввод. Введите целое число.")
-
-    print(f"Введите {n} строк(и). В каждой строке число(а) через пробел (например: 1 2 3).")
-    rows = []
-    for i in range(n):
-        while True:
-            row_str = input(f"Строка {i+1}: ").strip()
-            parts = row_str.split()
-            if len(parts) != n:
-                print(f"Ожидается {n} чисел в строке. Попробуйте ещё раз.")
-                continue
-            try:
-                row = [float(x) for x in parts]
-                rows.append(row)
-                break
-            except ValueError:
-                print("Все элементы должны быть числами. Попробуйте ещё раз.")
-    A = np.array(rows, dtype=float)
-    return A
-
-# --- Функция сохранения результатов в JSON-файл ---
-def save_results(path, A, eigvals, Q, Lambda, Qinv, A_rec):
-    out = {
-        "A": np.array(A).tolist(),
-        "eigenvalues": np.array(eigvals).tolist(),
-        "Q": np.array(Q).tolist(),
-        "Lambda": np.array(Lambda).tolist(),
-        "Qinv": np.array(Qinv).tolist(),
-        "A_reconstructed": np.array(A_rec).tolist()
-    }
-    Path(path).write_text(json.dumps(out, ensure_ascii=False, indent=2))
-    print(f"\nРезультаты сохранены в файл: {path}")
-
-# --- Основной интерактивный интерфейс ---
-def main():
-    print("=== Спектральное разложение — Вариант 1 ===")
-    A = DEFAULT_A.copy()
-
-    while True:
-        print("\nМеню:")
-        print("1) Показать текущую матрицу A (по умолчанию — вариант 1)")
-        print("2) Ввести матрицу вручную")
-        print("3) Выполнить спектральное разложение и показать результаты")
-        print("4) Сохранить последние вычисленные результаты в файл (JSON)")
-        print("5) Выйти")
-        choice = input("Выберите опцию (1-5): ").strip()
-
-        if choice == "1":
-            pretty_print_matrix("Матрица A", A)
-        elif choice == "2":
-            try:
-                A = input_matrix()
-                print("Матрица успешно введена.")
-            except KeyboardInterrupt:
-                print("\nВвод прерван, оставлена предыдущая матрица.")
-        elif choice == "3":
-            try:
-                eigvals, Q, Lambda, Qinv, A_rec = spectral_decomposition(A)
-                pretty_print_matrix("Матрица A", A)
-                pretty_print_matrix("Собственные значения (λ)", eigvals)
-                pretty_print_matrix("Матрица Q (столбцы — собственные векторы)", Q)
-                pretty_print_matrix("Матрица Λ (диагональная)", Lambda)
-                pretty_print_matrix("Q^{-1}", Qinv)
-                pretty_print_matrix("Восстановленная A (Q Λ Q^{-1})", A_rec)
-                ok = np.allclose(A, A_rec, atol=1e-8)
-                print(f"\nВосстановление совпадает с исходной матрицей (np.allclose): {ok}")
-
-                print("\nПроверка пар (A v = λ v):")
-                for i in range(len(eigvals)):
-                    lhs = A @ Q[:, i]
-                    rhs = eigvals[i] * Q[:, i]
-                    ok_pair = np.allclose(lhs, rhs, atol=1e-8)
-                    print(f"Пара {i+1}: {ok_pair}")
-                # Сохраним последние результаты в переменных для опции 4
-                last_results = (A, eigvals, Q, Lambda, Qinv, A_rec)
-            except Exception as e:
-                print("Ошибка при вычислении спектрального разложения:", e)
-        elif choice == "4":
-            try:
-                target = input("Введите имя файла для сохранения (по умолчанию spectral_results.json): ").strip()
-                if target == "":
-                    target = "spectral_results.json"
-                # Если у нас нет last_results — предупредим
-                if 'last_results' not in locals() and 'last_results' not in globals():
-                    print("Сначала выполните опцию 3 для вычисления результатов.")
-                else:
-                    A_, eigvals_, Q_, Lambda_, Qinv_, A_rec_ = last_results
-                    save_results(target, A_, eigvals_, Q_, Lambda_, Qinv_, A_rec_)
-            except Exception as e:
-                print("Ошибка при сохранении:", e)
-        elif choice == "5":
-            print("Выход. До свидания!")
-            break
-        else:
-            print("Неверный выбор. Введите число от 1 до 5.")
-
-if __name__ == '__main__':
-    main()
+# Примеры использования
+if __name__ == "__main__":
+    print("=" * 60)
+    print("СИНГУЛЯРНОЕ РАЗЛОЖЕНИЕ МАТРИЦ")
+    print("=" * 60)
+    
+    # Пример 1 из лекции
+    print("\nПример 1 из лекции:")
+    A1 = np.array([[0, 1, 3],
+                   [2, 0, 3],
+                   [0, 3, 2]], dtype=float)
+    
+    print("Исходная матрица A:")
+    print(A1)
+    
+    U1, Sigma1, Vt1 = compute_svd(A1)
+    
+    print("\nМатрица U:")
+    print(U1)
+    print("\nМатрица Sigma:")
+    print(Sigma1)
+    print("\nМатрица Vt:")
+    print(Vt1)
+    
+    is_correct1 = verify_svd(A1, U1, Sigma1, Vt1)
+    print(f"\nРезультат верен: {is_correct1}")
+    
+    print("\n" + "=" * 60)
+    
+    # Пример 2 из лекции
+    print("\nПример 2 из лекции:")
+    A2 = np.array([[2, 2, 1, 0],
+                   [3, 0, 0, 0],
+                   [0, 0, 0, 1]], dtype=float)
+    
+    print("Исходная матрица A:")
+    print(A2)
+    
+    U2, Sigma2, Vt2 = compute_svd(A2)
+    
+    print("\nМатрица U:")
+    print(U2)
+    print("\nМатрица Sigma:")
+    print(Sigma2)
+    print("\nМатрица Vt:")
+    print(Vt2)
+    
+    is_correct2 = verify_svd(A2, U2, Sigma2, Vt2)
+    print(f"\nРезультат верен: {is_correct2}")
+    
+    print("\n" + "=" * 60)
+    
+    # Тест с прямоугольной матрицей
+    print("\nТест с прямоугольной матрицей 4x3:")
+    np.random.seed(42)
+    A3 = np.random.rand(4, 3)
+    
+    print("Исходная матрица A:")
+    print(A3)
+    
+    U3, Sigma3, Vt3 = compute_svd(A3)
+    
+    print("\nМатрица U (4x4):")
+    print(U3)
+    print("\nМатрица Sigma (4x3):")
+    print(Sigma3)
+    print("\nМатрица Vt (3x3):")
+    print(Vt3)
+    
+    is_correct3 = verify_svd(A3, U3, Sigma3, Vt3)
+    print(f"\nРезультат верен: {is_correct3}")
